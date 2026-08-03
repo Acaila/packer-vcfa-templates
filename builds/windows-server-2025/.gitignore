@@ -1,0 +1,5 @@
+build.auto.pkrvars.hcl
+*.log
+packer_cache/
+crash.log
+iso/

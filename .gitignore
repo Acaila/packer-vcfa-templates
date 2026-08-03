@@ -1,0 +1,14 @@
+*.auto.pkrvars.hcl
+*.local.hcl
+*.log
+*.zip
+*.iso
+*.ova
+*.ovf
+packer_cache/
+crash.log
+.packer.d/
+.terraform/
+.local/
+.venv*/
+rendered-*.yaml
