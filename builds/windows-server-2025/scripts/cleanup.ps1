@@ -28,11 +28,51 @@ if (-not (Get-NetFirewallRule -DisplayName "VCFA WinRM HTTP 5985" -ErrorAction S
 }
 
 Write-Host "Resetting all connected physical adapters to DHCP..."
+Write-Host "Removing non-present network adapters..."
+Get-PnpDevice -Class Net -ErrorAction SilentlyContinue |
+    Where-Object { $_.Status -in @("Unknown", "Error") -or $_.Problem -eq 45 } |
+    ForEach-Object {
+        pnputil /remove-device $_.InstanceId | Out-Null
+    }
+
+Write-Host "Removing stale network connection profiles..."
+Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles" -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures\Unmanaged" -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures\Managed" -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 $adapters = Get-NetAdapter | Where-Object { $_.HardwareInterface -and $_.Status -ne "Disabled" }
 foreach ($adapter in $adapters) {
     & netsh interface ipv4 set address name="$($adapter.Name)" source=dhcp
     & netsh interface ipv4 set dnsservers name="$($adapter.Name)" source=dhcp
 }
+
+$primaryAdapter = Get-NetAdapter |
+    Where-Object { $_.HardwareInterface -and $_.Status -ne "Disabled" } |
+    Sort-Object -Property ifIndex |
+    Select-Object -First 1
+
+if ($primaryAdapter -and $primaryAdapter.Name -ne "Ethernet0") {
+    Rename-NetAdapter -Name $primaryAdapter.Name -NewName "Ethernet0" -ErrorAction SilentlyContinue
+}
+
+Write-Host "Disabling IPv6 on all network adapters..."
+New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" -Name "DisabledComponents" -Type DWord -Value 0xff
+Get-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue |
+    Where-Object { $_.Enabled } |
+    ForEach-Object {
+        Disable-NetAdapterBinding -Name $_.Name -ComponentID ms_tcpip6
+    }
+
+Write-Host "Persisting default OOBE locale and privacy choices..."
+& reg.exe add "HKLM\SYSTEM\CurrentControlSet\Control\Nls\Language" /v InstallLanguage /t REG_SZ /d 0409 /f | Out-Null
+& reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v SkipMachineOOBE /t REG_DWORD /d 1 /f | Out-Null
+& reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v SkipUserOOBE /t REG_DWORD /d 1 /f | Out-Null
+& reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v PrivacyConsentStatus /t REG_DWORD /d 1 /f | Out-Null
+& reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CloudExperienceHost\OOBE" /v DisableVoice /t REG_DWORD /d 1 /f | Out-Null
 
 Write-Host "Removing any build-time autologon registry values..."
 $winlogonPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"

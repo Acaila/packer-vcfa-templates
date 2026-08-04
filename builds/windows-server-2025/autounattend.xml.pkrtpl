@@ -134,8 +134,9 @@
                xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"
                xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
       <InputLocale>${keyboard_layout}</InputLocale>
-      <SystemLocale>${locale}</SystemLocale>
-      <UILanguage>${locale}</UILanguage>
+      <SystemLocale>${install_locale}</SystemLocale>
+      <UILanguage>${install_locale}</UILanguage>
+      <UILanguageFallback>${install_locale}</UILanguageFallback>
       <UserLocale>${locale}</UserLocale>
     </component>
 
@@ -154,6 +155,8 @@
         <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
         <NetworkLocation>Work</NetworkLocation>
         <ProtectYourPC>3</ProtectYourPC>
+        <SkipMachineOOBE>true</SkipMachineOOBE>
+        <SkipUserOOBE>true</SkipUserOOBE>
       </OOBE>
       <UserAccounts>
         <AdministratorPassword>
