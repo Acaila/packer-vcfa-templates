@@ -2,7 +2,7 @@
 
 This guide describes a local Linux workflow for building a Windows Server 2025 image that VCFA can consume from a vSphere content library as OVF content. It assumes the reader is a vSphere administrator with some Linux shell experience.
 
-The image is prepared for VCFA All Apps / supervisor-backed provisioning by using VMware Tools and Windows Sysprep. It does not use Cloudbase-Init or cloud-init.
+The image is prepared for VCFA All Apps / supervisor-backed provisioning by installing VMware Tools and leaving Windows ready for VCFA-driven Sysprep. It does not use Cloudbase-Init or cloud-init.
 
 ## Directory Layout
 
@@ -52,7 +52,7 @@ The important files are:
 - `scripts/install-vmware-tools.ps1`: installs VMware Tools from the attached VMware Tools ISO.
 - `scripts/enable-winrm.ps1`: enables WinRM during first logon so Packer can continue provisioning.
 - `scripts/provision.ps1`: applies base OS provisioning and confirms VMware Tools.
-- `scripts/cleanup.ps1`: removes build state, resets networking to DHCP, validates final state, and prepares for Sysprep.
+- `scripts/cleanup.ps1`: removes build state, resets networking to DHCP, validates final state, and prepares the image for VCFA guest customization.
 - `config/windows-server-2025.auto.pkrvars.local.hcl`: local site configuration and credentials. Do not commit this file.
 
 ## Required Tooling
@@ -111,7 +111,7 @@ source "vsphere-iso" "windows_server_2025" {
   winrm_password = var.windows_administrator_password
 
   remove_cdrom     = true
-  shutdown_command = "C:\\Windows\\System32\\Sysprep\\Sysprep.exe /generalize /oobe /mode:vm /shutdown /quiet"
+  shutdown_command = "C:\\Windows\\System32\\shutdown.exe /s /t 5 /f /d p:4:1 /c \"Packer image build complete\""
 
   convert_to_template = false
 
@@ -129,9 +129,9 @@ The important VCFA-ready choices are:
 
 - `ovf = true`: publishes content-library OVF content, not a vSphere VM Template.
 - `convert_to_template = false`: leaves the output path as content-library import/export rather than template conversion.
-- `shutdown_command`: runs Sysprep with `/generalize /oobe /mode:vm /shutdown /quiet`.
+- `shutdown_command`: performs a plain Windows shutdown. Do not run Sysprep in Packer; VCFA/vSphere guest customization must run the Sysprep pass that applies hostname and IP metadata.
 - VMware Tools ISO is attached during the install and Tools is validated before export.
-- The final cleanup resets NICs to DHCP so VCFA guest customization can apply hostname and IP data.
+- The final cleanup resets NICs to DHCP so VCFA guest customization can apply allocated hostname and IP data during deployment.
 
 ## Site Config File
 
@@ -191,8 +191,8 @@ Confirm these values before building:
 
 The build should leave the guest in this state:
 
-- Windows has been generalized by Sysprep and shut down.
-- VMware Tools is installed, set to automatic startup, and running before Sysprep.
+- Windows is shut down without being generalized by Packer-side Sysprep.
+- VMware Tools is installed, set to automatic startup, and running before export.
 - WinRM is enabled for VCFA and post-provision access.
 - Windows Firewall remains enabled.
 - WinRM TCP 5985 is allowed through firewall rules.
@@ -264,7 +264,7 @@ Expected high-level flow:
 6. WinRM is enabled.
 7. Packer connects over WinRM.
 8. Provisioning and cleanup scripts run.
-9. Packer runs Sysprep and shuts the VM down.
+9. Packer shuts the VM down without running Sysprep.
 10. Packer imports the powered-off VM into the target content library as OVF content.
 11. Packer destroys the temporary build VM.
 
@@ -303,7 +303,7 @@ In VCFA:
 2. Confirm the new Windows Server 2025 image is visible.
 3. Add or select it as an All Apps / organization blueprint image.
 4. Deploy a test VM using supervisor-backed provisioning.
-5. Provide hostname and IP metadata through the normal VCFA workflow.
+5. Provide hostname and IP metadata through the normal VCFA workflow. VCFA should generate the Sysprep answer file and run guest customization during deployment.
 
 Inside the deployed VM, verify:
 
