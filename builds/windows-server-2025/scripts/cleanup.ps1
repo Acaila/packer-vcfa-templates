@@ -100,4 +100,4 @@ if ($disabledFirewallProfiles) {
     throw "One or more Windows Firewall profiles are disabled: $($disabledFirewallProfiles.Name -join ', ')"
 }
 
-Write-Host "Provisioning complete. Packer will run Sysprep during shutdown."
+Write-Host "Provisioning complete. Packer will shut down without Sysprep; VCFA will run guest customization."

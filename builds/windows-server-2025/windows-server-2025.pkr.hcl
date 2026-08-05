@@ -86,7 +86,7 @@ source "vsphere-iso" "windows_server_2025" {
   ip_settle_timeout = "30s"
 
   remove_cdrom     = true
-  shutdown_command = "C:\\Windows\\System32\\Sysprep\\Sysprep.exe /generalize /oobe /mode:vm /shutdown /quiet"
+  shutdown_command = "C:\\Windows\\System32\\shutdown.exe /s /t 5 /f /d p:4:1 /c \"Packer image build complete\""
   shutdown_timeout = "45m"
 
   convert_to_template = false

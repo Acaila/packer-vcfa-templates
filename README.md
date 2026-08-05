@@ -2,7 +2,7 @@
 
 Packer templates for building vSphere images that can be published to a content library and consumed by VMware Cloud Foundation Automation.
 
-The repository is organized so each image has its own build directory and matching example config. The current template builds a Windows Server 2025 image that is generalized with Sysprep and published as OVF content for VCFA consumption.
+The repository is organized so each image has its own build directory and matching example config. The current template builds a Windows Server 2025 image, publishes it as OVF content, and leaves Sysprep/customization to VCFA so hostname and IP metadata can be applied during deployment.
 
 ## Repository Layout
 
@@ -94,6 +94,6 @@ Run the build:
 packer build -var-file=../../config/windows-server-2025.auto.pkrvars.local.hcl .
 ```
 
-The Windows Server 2025 build creates a temporary VM, performs an unattended install, installs VMware Tools, enables WinRM, runs cleanup, runs Sysprep, and publishes the powered-off result into the configured content library as OVF content.
+The Windows Server 2025 build creates a temporary VM, performs an unattended install, installs VMware Tools, enables WinRM, runs cleanup, shuts the VM down without Sysprep, and publishes the powered-off result into the configured content library as OVF content. VCFA runs Sysprep during deployment so its allocated hostname and IP settings are applied by guest customization.
 
 For the full Windows Server 2025 walkthrough, including config details, verification steps, and troubleshooting, see [Windows Server 2025 Guide](docs/windows-server-2025.md).
