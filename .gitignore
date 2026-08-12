@@ -5,6 +5,7 @@
 *.iso
 *.ova
 *.ovf
+*.vmdk
 packer_cache/
 crash.log
 .packer.d/

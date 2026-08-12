@@ -2,7 +2,7 @@
 
 Packer templates for building vSphere images that can be published to a content library and consumed by VMware Cloud Foundation Automation.
 
-The repository is organized so each image has its own build directory and matching example config. The current template builds a Windows Server 2025 image, publishes it as OVF content, and leaves Sysprep/customization to VCFA so hostname and IP metadata can be applied during deployment.
+The repository is organized so each image has its own build directory and matching example config. The current templates build Windows Server 2025 and Ubuntu Server 2604 images, publish them as OVF content, and leave guest customization to VCFA so hostname and IP metadata can be applied during deployment.
 
 ## Repository Layout
 
@@ -15,10 +15,18 @@ packer-vcfa-templates/
       autounattend.xml.pkrtpl
       example.pkrvars.hcl
       scripts/
+    ubuntu-server-2604/
+      ubuntu-server-2604.pkr.hcl
+      variables.pkr.hcl
+      example.pkrvars.hcl
+      http/
+      scripts/
   config/
     windows-server-2025.auto.pkrvars.example.hcl
+    ubuntu-server-2604.auto.pkrvars.example.hcl
   docs/
     windows-server-2025.md
+    ubuntu-server-2604.md
 ```
 
 Additional images can follow the same pattern:
@@ -57,11 +65,18 @@ packer version
 xorriso -version
 ```
 
-Create a local config from the example:
+Create a local config from the example for the image you want to build:
 
 ```bash
 cp config/windows-server-2025.auto.pkrvars.example.hcl config/windows-server-2025.auto.pkrvars.local.hcl
 chmod 600 config/windows-server-2025.auto.pkrvars.local.hcl
+```
+
+For Ubuntu Server 2604, use:
+
+```bash
+cp config/ubuntu-server-2604.auto.pkrvars.example.hcl config/ubuntu-server-2604.auto.pkrvars.local.hcl
+chmod 600 config/ubuntu-server-2604.auto.pkrvars.local.hcl
 ```
 
 Edit `config/windows-server-2025.auto.pkrvars.local.hcl` and set the required vSphere and image values:
@@ -97,3 +112,5 @@ packer build -var-file=../../config/windows-server-2025.auto.pkrvars.local.hcl .
 The Windows Server 2025 build creates a temporary VM, performs an unattended install, installs VMware Tools, enables WinRM, runs cleanup, shuts the VM down without Sysprep, and publishes the powered-off result into the configured content library as OVF content. VCFA runs Sysprep during deployment so its allocated hostname and IP settings are applied by guest customization.
 
 For the full Windows Server 2025 walkthrough, including config details, verification steps, and troubleshooting, see [Windows Server 2025 Guide](docs/windows-server-2025.md).
+
+For the Ubuntu Server 2604 workflow, see [Ubuntu Server 2604 Guide](docs/ubuntu-server-2604.md).
