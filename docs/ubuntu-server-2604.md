@@ -1,0 +1,362 @@
+# Ubuntu Server 2604 Guide
+
+This guide describes a local Linux workflow for building an Ubuntu 2604 Server image that VCFA can consume from a vSphere content library as OVF content. It assumes the reader is a vSphere administrator with some Linux shell experience.
+
+The image is prepared for VCFA All Apps / supervisor-backed provisioning by using VMware Tools and Subiquity cloud-init.
+
+## Directory Layout
+
+Use a working directory under the user's home directory:
+
+```bash
+mkdir -p ~/packer
+cd ~/packer
+```
+
+Use this layout for the Ubuntu build:
+
+```text
+packer-vcfa-templates/
+  builds/
+    ubuntu-server-2604/
+      ubuntu-server-2604.pkr.hcl
+      variables.pkr.hcl
+      example.pkrvars.hcl
+      http/
+        meta-data
+        user-data.pkrtpl
+      scripts/
+        cleanup.sh
+        provision.sh
+  config/
+    ubuntu-server-2604.auto.pkrvars.local.hcl
+```
+
+Additional images can follow the same pattern:
+
+```text
+builds/<image-name>/
+  <image-name>.pkr.hcl
+  variables.pkr.hcl
+  example.pkrvars.hcl
+  scripts/
+config/
+  <image-name>.auto.pkrvars.example.hcl
+```
+
+The important files are:
+
+- `ubuntu-server-2604.pkr.hcl`: the Packer vsphere-iso build definition.
+- `variables.pkr.hcl`: all supported site-specific variables.
+- `http/user-data.pkrtpl`: Subiquity cloud-init autoinstall template served via Packer's HTTP server.
+- `http/meta-data`: empty metadata file required by the nocloud-net cloud-init datasource.
+- `scripts/provision.sh`: installs open-vm-tools, applies OS updates non-interactively, and configures baseline SSH security settings.
+- `scripts/cleanup.sh`: sanitizes OS logs, clears machine-id, and resets cloud-init state prior to content-library publication.
+- `config/ubuntu-server-2604.auto.pkrvars.local.hcl`: local site configuration and credentials. Do not commit this file.
+
+## Required Tooling
+
+Install these tools on the Linux workstation that will run the build:
+
+- Packer: the image build engine. Install it from HashiCorp's official Packer install page: <https://developer.hashicorp.com/packer/install>.
+- Packer vSphere Plugin: declared in the Packer template and automatically fetched with `packer init`.
+- ISO creation utility: Packer needs a local ISO creation tool when generating the temporary answer/script CD. On most Linux distributions, install `xorriso` from the distribution's package repositories.
+
+Confirm the required tools are available:
+
+```bash
+packer version
+xorriso -version
+```
+
+`packer init` downloads the vSphere plugin into the user's Packer plugin directory. The default Unix plugin directory is under `$HOME/.config/packer/plugins`.
+
+## Packer Build Definition
+
+The build uses the `vsphere-iso` builder. Key settings in `ubuntu-server-2604.pkr.hcl` should look like this:
+
+```hcl
+packer {
+  required_version = ">= 1.7.0"
+
+  required_plugins {
+    vsphere = {
+      source  = "github.com/hashicorp/vsphere"
+      version = ">= 1.4.2"
+    }
+  }
+}
+
+source "vsphere-iso" "ubuntu_2604" {
+  vcenter_server      = var.vcenter_server
+  username            = var.vcenter_username
+  password            = var.vcenter_password
+  insecure_connection = var.vcenter_insecure
+
+  datacenter = var.datacenter
+  cluster    = var.cluster
+  datastore  = var.datastore
+  folder     = var.vm_folder
+
+  vm_name       = local.vm_name
+  guest_os_type = var.guest_os_type
+  firmware      = "efi-secure"
+  CPUs          = var.cpu_count
+  RAM           = var.memory_mb
+  vm_version    = var.vm_hardware_version
+
+  disk_controller_type = ["pvscsi"]
+  storage {
+    disk_size             = var.os_disk_size_mb
+    disk_thin_provisioned = true
+  }
+
+  network_adapters {
+    network      = var.port_group
+    network_card = var.network_card
+  }
+
+  iso_paths  = local.iso_paths
+  cdrom_type = "sata"
+
+  http_content = {
+    "/user-data" = templatefile("${path.root}/http/user-data.pkrtpl", {
+      ubuntu_keyboard_layout = var.ubuntu_keyboard_layout
+      ubuntu_locale          = var.ubuntu_locale
+      ubuntu_timezone        = var.ubuntu_timezone
+      ssh_username           = var.ssh_username
+      ssh_password_hashed    = var.ssh_password_hashed
+    })
+    "/meta-data" = ""
+  }
+
+  boot_wait = "5s"
+  boot_command = [
+    "<esc><wait>",
+    "e<wait>",
+    "<down><down><down><end>",
+    "<bs><bs><bs><bs><wait>",
+    "autoinstall ds=nocloud-net\\;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ ---<wait>",
+    "<f10><wait>"
+  ]
+
+  communicator = "ssh"
+  ssh_username = var.ssh_username
+  ssh_password = var.ssh_password
+  ssh_timeout  = "30m"
+
+  content_library_destination {
+    library     = var.output_content_library
+    name        = var.output_item_name
+    description = "Ubuntu Server 2604 image built by Packer"
+    overwrite   = var.overwrite_output_item
+    destroy     = true
+    ovf         = true
+  }
+```
+
+The important VCFA-ready choices are:
+
+- `autoinstall ds=nocloud-net`: passes the local HTTP web server address generated by Packer directly into the Subiquity installer kernel string.
+- `communicator = "ssh"`: communicates over SSH using temporary build credentials defined in variables.pkr.hcl
+- `content_library_destination`: publishes the powered-off VM to the configured vSphere content library as OVF content.
+- `open-vm-tools` is installed and verified during execution, allowing IP reporting to vCenter and supporting guest customizations post-deployment.
+- The final cleanup resets NICs to DHCP so VCFA guest customization can apply hostname and IP data.
+
+## Site Config File
+
+Create the local config file from the example:
+
+```bash
+cd ~/packer/packer-vcfa-templates
+cp builds/ubuntu-server-2604/example.pkrvars.hcl config/ubuntu-server-2604.auto.pkrvars.local.hcl
+chmod 600 config/ubuntu-server-2604.auto.pkrvars.local.hcl
+```
+
+Edit `config/ubuntu-server-2604.auto.pkrvars.local.hcl`:
+
+```hcl
+vcenter_server   = "<vcenter-fqdn>"
+vcenter_username = "<vcenter-username>"
+vcenter_password = "REPLACE_ME"
+vcenter_insecure = true
+
+datacenter = "Datacenter"
+cluster    = "Cluster"
+datastore  = "Datastore"
+vm_folder  = "Templates"
+
+port_group   = "VM Network"
+network_card = "vmxnet3"
+
+ubuntu_iso_path = "Content-Library/Ubuntu2604/ubuntu-26.04-live-server-amd64.iso"
+
+ssh_username        = "ubuntu"
+ssh_password        = "REPLACE_ME"
+ssh_password_hashed = "$6$rounds=409600$EXAMPLEHASHEDPASSWORD"
+
+ubuntu_locale          = "en_US.UTF-8"
+ubuntu_keyboard_layout = "us"
+ubuntu_timezone        = "UTC"
+
+vm_name_prefix      = "ubuntu-2604-build"
+cpu_count           = 2
+memory_mb           = 4096
+os_disk_size_mb     = 32768
+vm_hardware_version = 19
+guest_os_type       = "ubuntu64Guest"
+
+output_content_library = "Content-Library"
+output_item_name       = "UbuntuServer2604-VCFA-Template"
+overwrite_output_item  = false
+```
+
+Confirm these values before building:
+
+- Replace every angle-bracket placeholder with a value from your vSphere environment.
+- `ubuntu_iso_path` must be in Packer's content-library path format: `Library/Item/File.iso`.
+- `locale`, `keyboard_layout`, and `timezone` configure the baseline system localization settings applied by Subiquity in user-data.pkrtpl.
+- `output_item_name` must not already exist unless `overwrite_output_item = true`.
+- Use a test output item name until the image has been deployed and verified through VCFA.
+
+## Final Image Behavior
+
+The build should leave the guest in this state:
+
+- system locale, keyboard layout, and timezone configured to specified site preferences.
+- Ubuntu kernel and base OS packages updated to current releases.
+- `open-vm-tools` installed, enabled via systemctl, and verified.
+- SSH root login explicitly disabled (`PermitRootLogin no`).
+- Cloud-init logs, network interfaces, and SSH host keys sanitized and reset for unique deployment re-initialization.
+- Non-interactive Debian frontends configured during provision steps to prevent debconf terminal lockup warnings.
+- VM cleanly shut down and published into the configured content library as OVF content.
+
+## Check Local Access
+
+Confirm the local tools:
+
+```bash
+packer version
+```
+
+Optional but useful:
+
+```bash
+govc version
+curl --version
+```
+
+The Packer build needs network access from the Linux host to:
+
+- vCenter HTTPS.
+- The temporary build VM on TCP 22 for SSH communication.
+- Ubuntu package mirror repositories over HTTP/HTTPS during Subiquity installation.
+
+Check vCenter reachability:
+
+```bash
+getent hosts <vcenter-fqdn>
+curl -kI https://<vcenter-fqdn>
+```
+
+## Validate the Build
+
+Run Packer from the Ubuntu build directory to maintain relative path resolution for template files and HTTP assets:
+
+```bash
+cd ~/packer/packer-vcfa-templates/builds/ubuntu-server-2604
+
+packer init .
+packer fmt -check .
+packer validate -var-file=../../config/ubuntu-server-2604.auto.pkrvars.local.hcl .
+```
+
+Do not continue until validation succeeds.
+
+## Run the Build
+
+Start the full build:
+
+```bash
+cd ~/packer/packer-vcfa-templates/builds/ubuntu-server-2604
+
+packer build -var-file=../../config/ubuntu-server-2604.auto.pkrvars.local.hcl .
+```
+
+Expected high-level flow:
+
+1. Packer launches a local HTTP server exposing `user-data` (populated with locale, keyboard layout, timezone, and credentials) and `meta-data`.
+2. Packer connects to vSphere and creates a temporary virtual machine.
+3. The VM boots from the Ubuntu 26.04 ISO and triggers the GRUB `boot_command`.
+4. Subiquity reads `user-data` over HTTP and performs automated OS installation.
+5. The VM reboots into the installed OS.
+6. Packer connects over SSH once `open-vm-tools` reports network connectivity to vCenter.
+7. `scripts/provision.sh` runs non-interactively to install software and configure SSH compliance.
+8. `scripts/cleanup.sh` cleans system logs, machine identifiers, and resets cloud-init state.
+9. Packer powers off the VM.
+10. Packer publishes the powered-off VM into the configured content library as OVF content.
+11. Packer removes the temporary build VM from vCenter inventory.
+
+The build can take around 30 minutes.
+
+## Review the Result in vSphere
+
+After a successful build, check vSphere:
+
+1. Open the target content library.
+2. Confirm an item exists with the configured `output_item_name`.
+3. Confirm the item type is OVF/OVA content, not a VM Template.
+4. Confirm the temporary Packer VM has been removed.
+5. Confirm there are no leftover Packer-generated ISO files in the datastore `packer_cache` path.
+
+If you use `govc`, equivalent checks are:
+
+```bash
+export GOVC_URL='<vcenter-fqdn>'
+export GOVC_USERNAME='<vcenter-username>'
+export GOVC_PASSWORD='REPLACE_ME'
+export GOVC_INSECURE=1
+
+govc library.ls Content-Library
+govc library.info "Content-Library/Ubuntu2604-VCFA-Template"
+```
+
+Do not put real credentials in shell history on shared systems. Use environment injection or a protected shell profile when possible.
+
+## Verify Through VCFA
+
+In VCFA:
+
+1. Sync or refresh the provider content library view.
+2. Confirm the new Ubuntu Server 2604 image is visible.
+3. Add or select it as an All Apps / organization blueprint image.
+4. Deploy a test VM using supervisor-backed provisioning.
+5. Provide hostname and IP metadata through the normal VCFA workflow.
+
+Inside the deployed VM, verify:
+
+```bash
+hostname
+ip a
+timedatectl
+localectl
+systemctl status open-vm-tools
+systemctl status ssh
+```
+
+Expected result:
+
+- Hostname matches the VCFA-provided value.
+- IP configuration matches the VCFA-provided network metadata.
+- `open-vm-tools` is installed and running
+- SSH server accepts authorized connections.
+
+## Troubleshooting
+
+If Packer cannot find the Ubuntu ISO, recheck `ubuntu_iso_path`. Packer needs `Library/Item/File.iso`, not the content-library item URN.
+
+Subiquity stuck on language screen: The GRUB boot sequence did not receive the autoinstall string. Verify the line-down and erase keystrokes in boot_command match the ISO's GRUB menu layout
+
+Packer SSH timeout: Ensure the temporary VM's port group provides DHCP or accessible network routing to the machine running Packer, and that `open-vm-tools` starts successfully.
+
+If VCFA cannot see the item, confirm the content library item is OVF/OVA content and that the relevant VCFA/provider library sync has completed.
